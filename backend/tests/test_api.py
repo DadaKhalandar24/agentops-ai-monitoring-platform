@@ -170,3 +170,65 @@ def test_rate_limit_returns_429_and_retry_after(client):
     finally:
         guard.rate_limit = previous_limit
         guard.clients.clear()
+
+
+def test_migration_upgrades_legacy_schema_and_deduplicates_evaluations(tmp_path, monkeypatch):
+    import sqlite3
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import create_engine, inspect, text
+
+    from app.core.config import settings
+
+    database = tmp_path / "legacy-agentops.db"
+    connection = sqlite3.connect(database)
+    connection.executescript("""
+        CREATE TABLE traces (
+            id VARCHAR(64) PRIMARY KEY, trace_id VARCHAR(64) NOT NULL,
+            agent_name VARCHAR(120) NOT NULL, status VARCHAR(24) NOT NULL,
+            input_data JSON NOT NULL, output_data JSON NOT NULL, metadata JSON NOT NULL,
+            duration_ms FLOAT NOT NULL, tokens_in INTEGER NOT NULL, tokens_out INTEGER NOT NULL,
+            cost_usd FLOAT NOT NULL, error TEXT, created_at DATETIME NOT NULL
+        );
+        CREATE TABLE evaluations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, trace_id VARCHAR(64) NOT NULL,
+            evaluator VARCHAR(80) NOT NULL, score FLOAT NOT NULL, passed BOOLEAN NOT NULL,
+            explanation TEXT NOT NULL, created_at DATETIME NOT NULL,
+            FOREIGN KEY(trace_id) REFERENCES traces(id)
+        );
+        INSERT INTO traces VALUES (
+            'storage-1', 'external-1', 'agent', 'completed', '{}', '{}', '{}',
+            1, 2, 3, 0.01, NULL, '2026-01-01 00:00:00'
+        );
+        INSERT INTO evaluations (trace_id, evaluator, score, passed, explanation, created_at)
+        VALUES ('storage-1', 'execution_success', 1, 1, 'old result', '2026-01-01 00:00:00');
+        INSERT INTO evaluations (trace_id, evaluator, score, passed, explanation, created_at)
+        VALUES ('storage-1', 'execution_success', 0, 0, 'latest result', '2026-01-02 00:00:00');
+    """)
+    connection.commit()
+    connection.close()
+
+    monkeypatch.setattr(settings, "database_url", f"sqlite:///{database.as_posix()}")
+    backend_dir = Path(__file__).resolve().parents[1]
+    config = Config(str(backend_dir / "alembic.ini"))
+    config.set_main_option("script_location", str(backend_dir / "migrations"))
+    command.upgrade(config, "head")
+
+    engine = create_engine(f"sqlite:///{database.as_posix()}")
+    try:
+        indexes = {
+            item["name"]
+            for table in ("traces", "evaluations")
+            for item in inspect(engine).get_indexes(table)
+        }
+        assert "uq_traces_trace_id" in indexes
+        assert "uq_evaluations_trace_evaluator" in indexes
+        with engine.connect() as db:
+            count = db.scalar(text("SELECT COUNT(*) FROM evaluations"))
+            explanation = db.scalar(text("SELECT explanation FROM evaluations"))
+        assert count == 1
+        assert explanation == "latest result"
+    finally:
+        engine.dispose()
