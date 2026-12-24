@@ -8,7 +8,7 @@
 
 ## Local setup
 
-Backend: use Python 3.12, install `backend/requirements.txt`, set `DATABASE_URL=sqlite:///./agentops.db` and `API_KEY`, then run `alembic upgrade head` and `uvicorn app.main:app --reload` from `backend`.
+Backend: use Python 3.12, install `backend/requirements-dev.txt`, set `DATABASE_URL=sqlite:///./agentops.db` and `API_KEY`, then run `alembic upgrade head` and `uvicorn app.main:app --reload` from `backend`.
 
 Frontend: use Node 22, then run `npm install`, `npm audit --audit-level=high` and `npm run dev` from `frontend`.
 
