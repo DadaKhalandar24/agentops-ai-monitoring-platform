@@ -1,12 +1,14 @@
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 
+from alembic import command
+from alembic.config import Config
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes import router
 from app.core.config import settings
-from app.db.session import Base, engine
 from app.middleware import RequestGuardMiddleware
 from app.models.evaluation import Evaluation  # noqa: F401
 from app.models.trace import Trace  # noqa: F401
@@ -22,8 +24,12 @@ async def lifespan(_: FastAPI):
             raise RuntimeError("Production requires a unique API_KEY of at least 32 characters.")
         if "*" in settings.allowed_origins:
             raise RuntimeError("Wildcard CORS origins are not allowed in production.")
-    logger.info("Initializing database schema")
-    Base.metadata.create_all(bind=engine)
+
+    backend_dir = Path(__file__).resolve().parents[1]
+    alembic_config = Config(str(backend_dir / "alembic.ini"))
+    alembic_config.set_main_option("script_location", str(backend_dir / "migrations"))
+    logger.info("Applying database migrations")
+    command.upgrade(alembic_config, "head")
     yield
 
 
