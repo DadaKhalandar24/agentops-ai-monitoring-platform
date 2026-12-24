@@ -92,11 +92,23 @@ def run_evaluations(trace_id: str, db: Session = Depends(get_db)):
     except IntegrityError:
         db.rollback()
         # A concurrent evaluation may have won the unique-key race; return its results.
-    return list(db.scalars(
+    stored_results = db.scalars(
         select(Evaluation)
         .where(Evaluation.trace_id == trace.id)
         .order_by(Evaluation.evaluator)
-    ))
+    )
+    return [
+        EvaluationRead(
+            id=item.id,
+            trace_id=trace.trace_id,
+            evaluator=item.evaluator,
+            score=item.score,
+            passed=item.passed,
+            explanation=item.explanation,
+            created_at=item.created_at,
+        )
+        for item in stored_results
+    ]
 
 
 @router.get("/metrics", dependencies=[Depends(require_api_key)])
