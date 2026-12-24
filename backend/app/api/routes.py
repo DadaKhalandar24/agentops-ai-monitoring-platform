@@ -58,6 +58,6 @@ def metrics(db: Session = Depends(get_db)):
     successful = db.scalar(select(func.count()).select_from(Trace).where(Trace.status == "completed")) or 0
     avg_latency = db.scalar(select(func.avg(Trace.duration_ms))) or 0.0
     total_cost = db.scalar(select(func.sum(Trace.cost_usd))) or 0.0
-    total_tokens = db.scalar(select(func.sum(Trace.tokens_in + Trace.tokens_out)))
+    total_tokens = db.scalar(select(func.sum(Trace.tokens_in + Trace.tokens_out))) or 0
     rows = db.execute(select(Trace.agent_name, func.count()).group_by(Trace.agent_name)).all()
     return {"total_traces":total,"failed_traces":failed,"success_rate":round(successful/total,4) if total else 0,"avg_latency_ms":round(float(avg_latency),2),"total_cost_usd":round(float(total_cost),6),"total_tokens":int(total_tokens),"agents":{name:count for name,count in rows}}
