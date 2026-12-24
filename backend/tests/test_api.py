@@ -232,3 +232,38 @@ def test_migration_upgrades_legacy_schema_and_deduplicates_evaluations(tmp_path,
         assert explanation == "latest result"
     finally:
         engine.dispose()
+
+
+def test_streamed_body_without_content_length_is_still_limited():
+    import asyncio
+
+    from app.middleware import RequestGuardMiddleware
+
+    called = False
+    sent = []
+    messages = iter([
+        {"type": "http.request", "body": b"12345", "more_body": True},
+        {"type": "http.request", "body": b"67890", "more_body": False},
+    ])
+
+    async def downstream(scope, receive, send):
+        nonlocal called
+        called = True
+
+    async def receive():
+        return next(messages)
+
+    async def send(message):
+        sent.append(message)
+
+    middleware = RequestGuardMiddleware(downstream, max_request_bytes=8, rate_limit_per_minute=10)
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/api/v1/traces",
+        "headers": [],
+        "client": ("test-client", 1234),
+    }
+    asyncio.run(middleware(scope, receive, send))
+    assert called is False
+    assert sent[0]["status"] == 413
