@@ -50,7 +50,7 @@ The repository includes API tests plus a six-example evaluator dataset (18 expec
 
 - Python 3.12, FastAPI, Pydantic, SQLAlchemy, PostgreSQL
 - React 19, TypeScript 5.8, Vite 6
-- OpenTelemetry API/SDK dependencies for future instrumentation integration
+- Alembic-managed schema migrations and unique database constraints
 - Pytest, Ruff, Docker Compose, GitHub Actions CI
 
 ## Security and cost
@@ -64,9 +64,9 @@ All trace and metrics endpoints require an API key. Keep trace payloads free of 
 - Evaluators are deterministic baselines and cannot judge factual correctness, helpfulness or policy compliance.
 - No LLM-as-a-judge, dataset experiments, prompt versioning or regression comparison UI.
 - Single shared API key; no user accounts, tenant isolation, RBAC or per-project credentials.
-- Rate limiting is in-memory and per process; use a gateway or shared Redis limiter for multi-worker or multi-instance production deployments.
-- Request-size enforcement relies on Content-Length and should be supplemented with reverse-proxy limits.
-- No retention scheduler, export pipeline, alerting, rate limiting or production deployment hardening yet.
+- Rate limiting is bounded in memory and per process; use a gateway or shared Redis limiter for multi-worker or multi-instance production deployments.
+- Request bodies are bounded before parsing, including streamed bodies; retain reverse-proxy request-size limits as defense in depth.
+- No retention scheduler, export pipeline, alerting, shared distributed rate limiting or full production deployment hardening yet.
 - Dashboard preview image is a static design preview; live data appears after the API is configured and receives traces.
 
 ## License
