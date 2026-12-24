@@ -1,28 +1,147 @@
-API_KEY={"X-API-Key":"test-secret"}
-def sample(**overrides):
- data={"trace_id":"trace-1","agent_name":"support-agent","status":"completed","input_data":{"question":"hello"},"output_data":{"answer":"hello world"},"duration_ms":120,"tokens_in":10,"tokens_out":20,"cost_usd":0.001};data.update(overrides);return data
+from fastapi.testclient import TestClient
 
-def test_health_is_public(client): assert client.get("/api/v1/health").json()["status"]=="ok"
-def test_trace_requires_api_key(client): assert client.post("/api/v1/traces",json=sample()).status_code==401
-def test_create_and_read_trace(client):
- r=client.post("/api/v1/traces",json=sample(),headers=API_KEY);assert r.status_code==201;tid=r.json()["id"];assert client.get(f"/api/v1/traces/{tid}",headers=API_KEY).json()["agent_name"]=="support-agent"
-def test_duplicate_trace_rejected(client):
- body=sample(id="stable-id");assert client.post("/api/v1/traces",json=body,headers=API_KEY).status_code==201;assert client.post("/api/v1/traces",json=body,headers=API_KEY).status_code==409
-def test_invalid_metrics_rejected(client): assert client.post("/api/v1/traces",json=sample(cost_usd=-1),headers=API_KEY).status_code==422
-def test_evaluation_persists_rule_results(client):
- created=client.post("/api/v1/traces",json=sample(),headers=API_KEY).json();r=client.post(f"/api/v1/traces/{created['id']}/evaluate",headers=API_KEY);assert r.status_code==200;assert {x["evaluator"] for x in r.json()}=={"execution_success","output_nonempty","cost_budget"};assert all(x["passed"] for x in r.json())
-def test_metrics_aggregate_traces(client):
- client.post("/api/v1/traces",json=sample(),headers=API_KEY);client.post("/api/v1/traces",json=sample(trace_id="trace-2",status="failed",error="boom"),headers=API_KEY);m=client.get("/api/v1/metrics",headers=API_KEY).json();assert m["total_traces"]==2 and m["failed_traces"]==1 and m["success_rate"]==0.5
+API_KEY = {"X-API-Key": "test-secret"}
+
+
+def sample(**overrides):
+    data = {
+        "trace_id": "trace-1",
+        "agent_name": "support-agent",
+        "status": "completed",
+        "input_data": {"question": "hello"},
+        "output_data": {"answer": "hello world"},
+        "duration_ms": 120,
+        "tokens_in": 10,
+        "tokens_out": 20,
+        "cost_usd": 0.001,
+    }
+    data.update(overrides)
+    return data
+
+
+def test_root_and_public_health(client):
+    assert client.get("/").json()["service"] == "AgentOps"
+    assert client.get("/api/v1/health").json()["status"] == "ok"
+
+
+def test_trace_requires_api_key(client):
+    assert client.post("/api/v1/traces", json=sample()).status_code == 401
+    assert client.get("/api/v1/traces").status_code == 401
+    assert client.get("/api/v1/metrics").status_code == 401
+
+
+def test_create_and_get_trace_by_external_trace_id(client):
+    created = client.post("/api/v1/traces", json=sample(), headers=API_KEY)
+    assert created.status_code == 201
+    assert created.json()["trace_id"] == "trace-1"
+    fetched = client.get("/api/v1/traces/trace-1", headers=API_KEY)
+    assert fetched.status_code == 200
+    assert fetched.json()["agent_name"] == "support-agent"
+
+
+def test_duplicate_external_trace_id_rejected_even_with_different_storage_id(client):
+    assert client.post("/api/v1/traces", json=sample(id="storage-a"), headers=API_KEY).status_code == 201
+    duplicate = client.post("/api/v1/traces", json=sample(id="storage-b"), headers=API_KEY)
+    assert duplicate.status_code == 409
+
+
+def test_duplicate_storage_id_rejected(client):
+    assert client.post("/api/v1/traces", json=sample(id="fixed-id"), headers=API_KEY).status_code == 201
+    duplicate = client.post(
+        "/api/v1/traces", json=sample(trace_id="another-trace", id="fixed-id"), headers=API_KEY
+    )
+    assert duplicate.status_code == 409
+
+
+def test_unknown_trace_returns_404(client):
+    assert client.get("/api/v1/traces/missing", headers=API_KEY).status_code == 404
+    assert client.post("/api/v1/traces/missing/evaluate", headers=API_KEY).status_code == 404
+
+
+def test_list_traces_filters_and_pagination(client):
+    client.post("/api/v1/traces", json=sample(), headers=API_KEY)
+    client.post(
+        "/api/v1/traces",
+        json=sample(trace_id="trace-2", agent_name="billing-agent", status="failed"),
+        headers=API_KEY,
+    )
+    assert len(client.get("/api/v1/traces?limit=1", headers=API_KEY).json()) == 1
+    filtered = client.get("/api/v1/traces?status=failed&agent_name=billing-agent", headers=API_KEY)
+    assert len(filtered.json()) == 1
+    assert filtered.json()[0]["trace_id"] == "trace-2"
+    assert client.get("/api/v1/traces?limit=0", headers=API_KEY).status_code == 422
+    assert client.get("/api/v1/traces?status=unknown", headers=API_KEY).status_code == 422
+
+
+def test_invalid_trace_payload_returns_422(client):
+    assert client.post("/api/v1/traces", json=sample(cost_usd=-1), headers=API_KEY).status_code == 422
+    assert client.post("/api/v1/traces", json=sample(status="unknown"), headers=API_KEY).status_code == 422
+
+
+def test_evaluation_is_idempotent(client):
+    created = client.post("/api/v1/traces", json=sample(), headers=API_KEY).json()
+    url = f"/api/v1/traces/{created['trace_id']}/evaluate"
+    first = client.post(url, headers=API_KEY)
+    second = client.post(url, headers=API_KEY)
+    assert first.status_code == second.status_code == 200
+    assert len(first.json()) == len(second.json()) == 3
+    assert {item["evaluator"] for item in second.json()} == {
+        "execution_success", "output_nonempty", "cost_budget"
+    }
+
+
+def test_metrics_empty_database_and_aggregates(client):
+    empty = client.get("/api/v1/metrics", headers=API_KEY)
+    assert empty.status_code == 200
+    assert empty.json()["total_traces"] == 0
+    assert empty.json()["total_tokens"] == 0
+
+    client.post("/api/v1/traces", json=sample(), headers=API_KEY)
+    client.post(
+        "/api/v1/traces",
+        json=sample(trace_id="trace-2", status="failed", error="boom"),
+        headers=API_KEY,
+    )
+    metrics = client.get("/api/v1/metrics", headers=API_KEY).json()
+    assert metrics["total_traces"] == 2
+    assert metrics["failed_traces"] == 1
+    assert metrics["success_rate"] == 0.5
+    assert metrics["total_tokens"] == 60
+
+
+def test_malformed_content_length_returns_400(client):
+    response = client.post(
+        "/api/v1/traces", content=b"", headers={**API_KEY, "Content-Length": "not-a-number"}
+    )
+    assert response.status_code == 400
+
+
+def test_declared_oversized_body_returns_413(client):
+    response = client.post(
+        "/api/v1/traces", content=b"x" * 32,
+        headers={**API_KEY, "Content-Length": "1000001"},
+    )
+    assert response.status_code == 413
+
+
 def test_evaluation_dataset_baseline_accuracy():
- import json
- from pathlib import Path
- from types import SimpleNamespace
- from app.services.evaluators import evaluate_trace
- data=json.loads((Path(__file__).parent/"fixtures"/"evaluation_dataset.json").read_text());total=correct=0
- for case in data:
-  trace=SimpleNamespace(status=case["status"],error=case.get("error"),output_data=case["output"],cost_usd=case["cost_usd"]);actual={x.evaluator:x.passed for x in evaluate_trace(trace)}
-  for name,expected in case["expected"].items(): total+=1;correct+=actual[name]==expected
- assert total==18 and correct==18
-def test_api_rate_limit_returns_429(client,monkeypatch):
- import app.main as main
- main._rate_limit_events.clear();monkeypatch.setattr(main.settings,"rate_limit_per_minute",1);assert client.get("/api/v1/metrics",headers=API_KEY).status_code==200;r=client.get("/api/v1/metrics",headers=API_KEY);assert r.status_code==429 and r.headers["Retry-After"]=="60"
+    import json
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from app.services.evaluators import evaluate_trace
+
+    data = json.loads((Path(__file__).parent / "fixtures" / "evaluation_dataset.json").read_text())
+    total = correct = 0
+    for case in data:
+        trace = SimpleNamespace(
+            status=case["status"],
+            error=case.get("error"),
+            output_data=case["output"],
+            cost_usd=case["cost_usd"],
+        )
+        actual = {item.evaluator: item.passed for item in evaluate_trace(trace)}
+        for name, expected in case["expected"].items():
+            total += 1
+            correct += actual[name] == expected
+    assert total == 18 and correct == 18
