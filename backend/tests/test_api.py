@@ -149,6 +149,7 @@ def test_rate_limit_returns_429_and_retry_after(client):
     from app.main import app
     from app.middleware import RequestGuardMiddleware
 
+    client.get("/api/v1/health")  # Build the ASGI middleware stack.
     stack = app.middleware_stack
     guard = None
     while stack is not None:
