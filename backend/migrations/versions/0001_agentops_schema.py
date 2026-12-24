@@ -4,7 +4,6 @@ For existing MVP databases this migration preserves trace rows, refuses ambiguou
 external trace IDs, and retains only the newest evaluation per evaluator and trace.
 """
 from alembic import op
-import sqlalchemy as sa
 from sqlalchemy import inspect, text
 
 from app.db.session import Base
