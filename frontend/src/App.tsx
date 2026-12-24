@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 type Metrics = {
   total_traces: number;
@@ -71,12 +71,6 @@ export default function App() {
     }
   }
 
-  useEffect(() => {
-    if (!key) return;
-    const controller = new AbortController();
-    void refresh(controller.signal);
-    return () => controller.abort();
-  }, []);
 
   const cards = [
     ['Total runs', metrics.total_traces.toLocaleString(), `${Object.keys(metrics.agents).length} agents observed`],
