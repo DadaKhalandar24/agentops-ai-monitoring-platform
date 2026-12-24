@@ -28,9 +28,9 @@ jobs:
         working-directory: backend
       - run: pip-audit -r requirements-dev.txt
         working-directory: backend
-      - run: python -m compileall -q app tests
+      - run: python -m compileall -q app tests migrations
         working-directory: backend
-      - run: ruff check app tests --select F
+      - run: ruff check app tests migrations --select F
         working-directory: backend
       - run: pytest -q
         working-directory: backend
