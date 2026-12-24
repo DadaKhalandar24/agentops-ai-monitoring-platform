@@ -83,6 +83,7 @@ def test_evaluation_is_idempotent(client):
     second = client.post(url, headers=API_KEY)
     assert first.status_code == second.status_code == 200
     assert len(first.json()) == len(second.json()) == 3
+    assert all(item["trace_id"] == "trace-1" for item in second.json())
     assert {item["evaluator"] for item in second.json()} == {
         "execution_success", "output_nonempty", "cost_budget"
     }
