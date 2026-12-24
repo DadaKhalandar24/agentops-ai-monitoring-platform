@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, Float, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, Float, Index, Integer, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -8,7 +8,7 @@ from app.db.session import Base
 
 class Trace(Base):
     __tablename__ = "traces"
-    __table_args__ = (UniqueConstraint("trace_id", name="uq_traces_trace_id"),)
+    __table_args__ = (Index("uq_traces_trace_id", "trace_id", unique=True),)
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     trace_id: Mapped[str] = mapped_column(String(64), index=True)
