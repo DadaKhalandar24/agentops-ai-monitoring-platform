@@ -145,3 +145,28 @@ def test_evaluation_dataset_baseline_accuracy():
             total += 1
             correct += actual[name] == expected
     assert total == 18 and correct == 18
+
+
+def test_rate_limit_returns_429_and_retry_after(client):
+    from app.main import app
+    from app.middleware import RequestGuardMiddleware
+
+    stack = app.middleware_stack
+    guard = None
+    while stack is not None:
+        if isinstance(stack, RequestGuardMiddleware):
+            guard = stack
+            break
+        stack = getattr(stack, "app", None)
+    assert guard is not None
+    previous_limit = guard.rate_limit
+    guard.clients.clear()
+    guard.rate_limit = 1
+    try:
+        assert client.get("/api/v1/metrics", headers=API_KEY).status_code == 200
+        limited = client.get("/api/v1/metrics", headers=API_KEY)
+        assert limited.status_code == 429
+        assert int(limited.headers["Retry-After"]) > 0
+    finally:
+        guard.rate_limit = previous_limit
+        guard.clients.clear()
