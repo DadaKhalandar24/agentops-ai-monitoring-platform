@@ -1,5 +1,3 @@
-from fastapi.testclient import TestClient
-
 API_KEY = {"X-API-Key": "test-secret"}
 
 
