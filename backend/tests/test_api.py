@@ -267,3 +267,88 @@ def test_streamed_body_without_content_length_is_still_limited():
     asyncio.run(middleware(scope, receive, send))
     assert called is False
     assert sent[0]["status"] == 413
+
+
+def test_chunked_body_is_replayed_as_single_message():
+    import asyncio
+
+    from app.middleware import RequestGuardMiddleware
+
+    received = {}
+
+    async def downstream(scope, receive, send):
+        message = await receive()
+        received["body"] = message["body"]
+        received["more_body"] = message["more_body"]
+
+    chunks = iter([
+        {"type": "http.request", "body": b"hello", "more_body": True},
+        {"type": "http.request", "body": b" ", "more_body": True},
+        {"type": "http.request", "body": b"world", "more_body": False},
+    ])
+    sent = []
+
+    async def receive():
+        return next(chunks)
+
+    async def send(message):
+        sent.append(message)
+
+    middleware = RequestGuardMiddleware(
+        downstream,
+        max_request_bytes=100,
+        rate_limit_per_minute=10,
+    )
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/api/v1/traces",
+        "headers": [],
+        "client": ("test-client", 1234),
+    }
+
+    asyncio.run(middleware(scope, receive, send))
+
+    assert received == {"body": b"hello world", "more_body": False}
+
+
+def test_excessive_empty_body_chunks_are_rejected():
+    import asyncio
+
+    from app.middleware import RequestGuardMiddleware
+
+    called = False
+    sent = []
+    chunks = iter([
+        {"type": "http.request", "body": b"", "more_body": True}
+        for _ in range(11)
+    ])
+
+    async def downstream(scope, receive, send):
+        nonlocal called
+        called = True
+
+    async def receive():
+        return next(chunks)
+
+    async def send(message):
+        sent.append(message)
+
+    middleware = RequestGuardMiddleware(
+        downstream,
+        max_request_bytes=100,
+        rate_limit_per_minute=10,
+        max_body_chunks=10,
+    )
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/api/v1/traces",
+        "headers": [],
+        "client": ("test-client", 1234),
+    }
+
+    asyncio.run(middleware(scope, receive, send))
+
+    assert called is False
+    assert sent[0]["status"] == 413
