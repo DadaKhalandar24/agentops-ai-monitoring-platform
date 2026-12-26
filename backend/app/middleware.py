@@ -10,12 +10,14 @@ class RequestGuardMiddleware:
     """Bound request bodies before parsing and apply a bounded per-process rate limit."""
 
     def __init__(self, app: ASGIApp, max_request_bytes: int, rate_limit_per_minute: int,
-                 window_seconds: int = 60, max_tracked_clients: int = 4096) -> None:
+                 window_seconds: int = 60, max_tracked_clients: int = 4096,
+                 max_body_chunks: int = 1024) -> None:
         self.app = app
         self.max_request_bytes = max_request_bytes
         self.rate_limit = rate_limit_per_minute
         self.window_seconds = window_seconds
         self.max_tracked_clients = max_tracked_clients
+        self.max_body_chunks = max_body_chunks
         self.clients: OrderedDict[str, tuple[float, int]] = OrderedDict()
 
     async def _respond(self, send: Send, status: int, detail: str,
@@ -48,23 +50,39 @@ class RequestGuardMiddleware:
                     await self._respond(send, 413, "Request body too large")
                     return
 
-            messages: list[Message] = []
-            body_size = 0
+            body = bytearray()
+            chunk_count = 0
             while True:
                 message = await receive()
                 if message["type"] == "http.disconnect":
                     return
-                messages.append(message)
-                body_size += len(message.get("body", b""))
-                if body_size > self.max_request_bytes:
+                if message["type"] != "http.request":
+                    continue
+
+                chunk_count += 1
+                if chunk_count > self.max_body_chunks:
+                    await self._respond(send, 413, "Too many request body chunks")
+                    return
+
+                body.extend(message.get("body", b""))
+                if len(body) > self.max_request_bytes:
                     await self._respond(send, 413, "Request body too large")
                     return
                 if not message.get("more_body", False):
                     break
 
+            buffered_body = bytes(body)
+            replayed = False
+
             async def replay() -> Message:
-                if messages:
-                    return messages.pop(0)
+                nonlocal replayed
+                if not replayed:
+                    replayed = True
+                    return {
+                        "type": "http.request",
+                        "body": buffered_body,
+                        "more_body": False,
+                    }
                 return {"type": "http.request", "body": b"", "more_body": False}
 
             receive = replay
