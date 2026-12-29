@@ -8,6 +8,21 @@ class OtlpPayloadError(ValueError):
     """Raised when an OTLP export has an invalid or unsupported shape."""
 
 
+def _require_object(
+    value: Any,
+    field: str,
+    *,
+    allow_none: bool = False,
+) -> dict[str, Any]:
+    if value is None and allow_none:
+        return {}
+
+    if not isinstance(value, dict):
+        raise OtlpPayloadError(f"{field} must be an object")
+
+    return value
+
+
 def _attribute_value(value: dict[str, Any]) -> Any:
     for key in ("stringValue", "intValue", "doubleValue", "boolValue",
                 "bytesValue", "arrayValue", "kvlistValue"):
@@ -57,7 +72,11 @@ def parse_otlp_export(payload: dict[str, Any]) -> list[dict[str, Any]]:
     for resource_group in resource_spans:
         if not isinstance(resource_group, dict):
             raise OtlpPayloadError("Each resourceSpans item must be an object")
-        resource = resource_group.get("resource") or {}
+        resource = _require_object(
+            resource_group.get("resource"),
+            "resource",
+            allow_none=True,
+        )
         resource_attrs = _attributes(resource.get("attributes"))
         service_name = resource_attrs.get("service.name") or "unknown-agent"
         scope_groups = resource_group.get("scopeSpans", [])
@@ -85,12 +104,23 @@ def parse_otlp_export(payload: dict[str, Any]) -> list[dict[str, Any]]:
 
                 attrs = _attributes(span.get("attributes"))
                 agent_name = attrs.get("gen_ai.agent.name") or attrs.get("service.name") or service_name
-                status = span.get("status") or {}
+                status = _require_object(
+                    span.get("status"),
+                    "span status",
+                    allow_none=True,
+                )
                 failed = status.get("code") == 2
+                events = span.get("events") or []
+
+                if not isinstance(events, list):
+                    raise OtlpPayloadError("span events must be an array")
+
                 error_message = None
-                for event in span.get("events") or []:
+                for event in events:
                     if not isinstance(event, dict):
-                        continue
+                        raise OtlpPayloadError(
+                            "Each span event must be an object"
+                        )
                     event_attrs = _attributes(event.get("attributes", []))
                     if event.get("name") == "exception":
                         error_message = event_attrs.get("exception.message")
