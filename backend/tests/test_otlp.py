@@ -140,3 +140,26 @@ def test_allows_missing_optional_resource_and_status():
     assert len(records) == 1
     assert records[0]["status"] == "completed"
     assert records[0]["agent_name"] == "support-agent"
+
+
+def test_decodes_standard_otlp_base64_identifiers():
+    value = span(
+        traceId="ASNFZ4mrze8BI0VniavN7w==",
+        spanId="ASNFZ4mrze8=",
+        parentSpanId="/ty6m3iVghA=",
+    )
+    record = parse_otlp_export(export([value]))[0]
+    assert record["input_data"]["trace_id"] == "0123456789abcdef0123456789abcdef"
+    assert record["input_data"]["span_id"] == "0123456789abcdef"
+    assert record["input_data"]["parent_span_id"] == "fedcba9876543210"
+
+
+@pytest.mark.parametrize("trace_id", ["not-base64!!", "AQID", ""])
+def test_rejects_invalid_or_wrong_length_base64_trace_ids(trace_id):
+    with pytest.raises(OtlpPayloadError, match="traceId"):
+        parse_otlp_export(export([span(traceId=trace_id)]))
+
+
+def test_rejects_invalid_parent_span_identifier():
+    with pytest.raises(OtlpPayloadError, match="parentSpanId"):
+        parse_otlp_export(export([span(parentSpanId="bad!")]))
