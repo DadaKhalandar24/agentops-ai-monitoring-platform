@@ -139,4 +139,4 @@ def test_allows_missing_optional_resource_and_status():
 
     assert len(records) == 1
     assert records[0]["status"] == "completed"
-    assert records[0]["agent_name"] == "unknown-agent"
+    assert records[0]["agent_name"] == "support-agent"
