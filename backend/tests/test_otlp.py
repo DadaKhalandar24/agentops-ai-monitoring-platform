@@ -146,7 +146,7 @@ def test_decodes_standard_otlp_base64_identifiers():
     value = span(
         traceId="ASNFZ4mrze8BI0VniavN7w==",
         spanId="ASNFZ4mrze8=",
-        parentSpanId="/ty6m3iVghA=",
+        parentSpanId="/ty6mHZUMhA=",
     )
     record = parse_otlp_export(export([value]))[0]
     assert record["input_data"]["trace_id"] == "0123456789abcdef0123456789abcdef"
