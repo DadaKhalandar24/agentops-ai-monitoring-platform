@@ -55,3 +55,30 @@ def test_otlp_invalid_payload_returns_400(client):
         "/v1/traces", json={"resourceSpans": "invalid"}, headers=API_KEY
     )
     assert response.status_code == 400
+
+def test_otlp_ingestion_is_rate_limited(client):
+    from app.main import app
+    from app.middleware import RequestGuardMiddleware
+
+    client.get("/api/v1/health")  # Build the ASGI middleware stack.
+    stack = app.middleware_stack
+    guard = None
+    while stack is not None:
+        if isinstance(stack, RequestGuardMiddleware):
+            guard = stack
+            break
+        stack = getattr(stack, "app", None)
+    assert guard is not None
+
+    previous_limit = guard.rate_limit
+    guard.clients.clear()
+    guard.rate_limit = 1
+    try:
+        first = client.post("/v1/traces", json=otlp_payload(), headers=API_KEY)
+        second = client.post("/v1/traces", json=otlp_payload(), headers=API_KEY)
+        assert first.status_code == 200
+        assert second.status_code == 429
+        assert int(second.headers["Retry-After"]) > 0
+    finally:
+        guard.rate_limit = previous_limit
+        guard.clients.clear()
