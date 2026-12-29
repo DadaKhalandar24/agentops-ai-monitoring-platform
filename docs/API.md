@@ -12,9 +12,9 @@ Base URL: `http://localhost:8000/api/v1`. All trace, evaluation and metrics endp
 ## Native OpenTelemetry ingestion
 
 - `POST /v1/traces` (root path, not under `/api/v1`): accepts OTLP/HTTP JSON `ExportTraceServiceRequest` bodies. Requires `Content-Type: application/json` and `X-API-Key`.
-- Each span is stored with the external key `<traceId>:<spanId>`, preserving multiple spans within one trace.
+- Standard OTLP protobuf JSON Base64 `traceId`, `spanId` and `parentSpanId` fields are decoded and normalized to lowercase hexadecimal internally. Legacy hexadecimal IDs from the early preview are also accepted.\n- Each span is stored with the external key `<traceId>:<spanId>`, preserving multiple spans within one trace.
 - Token counts, duration, agent/service name, error status, exception message and cost attributes are mapped where available.
-- Repeated exporter deliveries are idempotently acknowledged. See [OTLP ingestion guide](OTLP_INGESTION.md) for the mapping and exporter setup.
+- A successful full export returns an empty JSON object (`{}`), matching `ExportTraceServiceResponse`; rejected payloads return an HTTP error. Repeated exporter deliveries are idempotently acknowledged. See [OTLP ingestion guide](OTLP_INGESTION.md) for the mapping and exporter setup.
 
 Errors: 400 malformed Content-Length or OTLP payload; 401 missing/invalid API key; 404 unknown trace; 409 duplicate normalized trace ID; 413 request too large; 422 validation failure; 429 rate limit exceeded (includes Retry-After).
 
