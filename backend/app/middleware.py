@@ -87,7 +87,7 @@ class RequestGuardMiddleware:
 
             receive = replay
 
-        if path.startswith("/api/v1/") and path != "/api/v1/health":
+        if (path.startswith("/api/v1/") and path != "/api/v1/health") or path == "/v1/traces":
             client = scope.get("client")
             key = str(client[0]) if client else "unknown"
             now = time.monotonic()
