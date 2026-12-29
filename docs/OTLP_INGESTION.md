@@ -20,4 +20,4 @@ Each OTLP span becomes one AgentOps span record. The external key is `<traceId>:
 - OTLP status code 2 marks a failed span; exception event messages are retained.
 - Nanosecond timestamps are converted to milliseconds.
 
-GenAI semantic conventions are evolving. Provider and GenAI attributes are optional mappings, not a frozen compatibility guarantee. This adapter supports OTLP/HTTP JSON, not OTLP/gRPC.
+A successful full export returns `{}` (an empty `ExportTraceServiceResponse`); the `partialSuccess` field is omitted when no spans are rejected.\n\nGenAI semantic conventions are evolving. Provider and GenAI attributes are optional mappings, not a frozen compatibility guarantee. This adapter supports OTLP/HTTP JSON, not OTLP/gRPC.
