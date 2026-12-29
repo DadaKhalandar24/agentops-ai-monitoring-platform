@@ -31,7 +31,7 @@ def test_otlp_ingestion_requires_api_key(client):
 def test_otlp_ingestion_persists_span_and_metrics(client):
     response = client.post("/v1/traces", json=otlp_payload(), headers=API_KEY)
     assert response.status_code == 200
-    assert response.json()["acceptedSpans"] == 1
+    assert response.json() == {}
     trace = client.get(
         "/api/v1/traces/0123456789abcdef0123456789abcdef:0123456789abcdef",
         headers=API_KEY,
@@ -82,3 +82,18 @@ def test_otlp_ingestion_is_rate_limited(client):
     finally:
         guard.rate_limit = previous_limit
         guard.clients.clear()
+
+
+def test_otlp_standard_base64_payload_returns_standard_success_response(client):
+    payload = otlp_payload()
+    span = payload["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
+    span["traceId"] = "ASNFZ4mrze8BI0VniavN7w=="
+    span["spanId"] = "ASNFZ4mrze8="
+    response = client.post("/v1/traces", json=payload, headers=API_KEY)
+    assert response.status_code == 200
+    assert response.json() == {}
+    trace = client.get(
+        "/api/v1/traces/0123456789abcdef0123456789abcdef:0123456789abcdef",
+        headers=API_KEY,
+    )
+    assert trace.status_code == 200
