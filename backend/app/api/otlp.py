@@ -36,4 +36,5 @@ def ingest_otlp_traces(payload: dict, db: Session = Depends(get_db)):
             if exc.status_code != 409:
                 raise
             # A concurrent exporter retry may have inserted this span first.
-    # OTLP ExportTraceServiceResponse is an empty object on full success.\n    return {}
+    # OTLP ExportTraceServiceResponse is an empty object on full success.
+    return {}
