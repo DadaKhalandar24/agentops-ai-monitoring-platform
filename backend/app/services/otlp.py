@@ -2,10 +2,36 @@
 from __future__ import annotations
 
 from typing import Any
+import base64
+import binascii
 
 
 class OtlpPayloadError(ValueError):
     """Raised when an OTLP export has an invalid or unsupported shape."""
+
+
+def _decode_identifier(value: Any, byte_length: int, field: str) -> str:
+    """Decode an OTLP protobuf JSON bytes field to canonical lowercase hex.
+
+    Accept legacy hexadecimal IDs for backward compatibility with early
+    AgentOps preview clients; standard OTLP/HTTP JSON uses Base64.
+    """
+    if not isinstance(value, str) or not value:
+        raise OtlpPayloadError(f"OTLP {field} must be a non-empty Base64 string")
+    if len(value) == byte_length * 2:
+        try:
+            raw = bytes.fromhex(value)
+            if len(raw) == byte_length:
+                return raw.hex()
+        except ValueError:
+            pass
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise OtlpPayloadError(f"OTLP {field} must be valid Base64") from exc
+    if len(raw) != byte_length:
+        raise OtlpPayloadError(f"OTLP {field} must decode to exactly {byte_length} bytes")
+    return raw.hex()
 
 
 def _require_object(
@@ -91,16 +117,11 @@ def parse_otlp_export(payload: dict[str, Any]) -> list[dict[str, Any]]:
             for span in spans:
                 if not isinstance(span, dict):
                     raise OtlpPayloadError("Each span must be an object")
-                trace_id, span_id = span.get("traceId"), span.get("spanId")
-                if not isinstance(trace_id, str) or len(trace_id) != 32:
-                    raise OtlpPayloadError("OTLP traceId must be 32 hexadecimal characters")
-                if not isinstance(span_id, str) or len(span_id) != 16:
-                    raise OtlpPayloadError("OTLP spanId must be 16 hexadecimal characters")
-                try:
-                    bytes.fromhex(trace_id)
-                    bytes.fromhex(span_id)
-                except ValueError as exc:
-                    raise OtlpPayloadError("OTLP traceId and spanId must be hexadecimal") from exc
+                trace_id = _decode_identifier(span.get("traceId"), 16, "traceId")
+                span_id = _decode_identifier(span.get("spanId"), 8, "spanId")
+                parent_span_id = span.get("parentSpanId")
+                if parent_span_id:
+                    parent_span_id = _decode_identifier(parent_span_id, 8, "parentSpanId")
 
                 attrs = _attributes(span.get("attributes"))
                 agent_name = attrs.get("gen_ai.agent.name") or attrs.get("service.name") or service_name
@@ -147,7 +168,7 @@ def parse_otlp_export(payload: dict[str, Any]) -> list[dict[str, Any]]:
                         "span_name": str(span.get("name") or "unnamed-span"),
                         "trace_id": trace_id,
                         "span_id": span_id,
-                        "parent_span_id": span.get("parentSpanId"),
+                        "parent_span_id": parent_span_id,
                         "kind": span.get("kind"),
                         "input_messages": attrs.get("gen_ai.input.messages"),
                     },
