@@ -23,6 +23,7 @@ class TraceRead(BaseModel):
     status: str
     input_data: dict
     output_data: dict
+    metadata: dict = Field(default_factory=dict)
     duration_ms: float
     tokens_in: int
     tokens_out: int
