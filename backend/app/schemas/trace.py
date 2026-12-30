@@ -8,6 +8,7 @@ class TraceCreate(BaseModel):
     status: str = Field(default="completed", pattern="^(completed|failed|running)$")
     input_data: dict = Field(default_factory=dict)
     output_data: dict = Field(default_factory=dict)
+    metadata: dict = Field(default_factory=dict)
     duration_ms: float = Field(default=0, ge=0, le=86_400_000)
     tokens_in: int = Field(default=0, ge=0, le=100_000_000)
     tokens_out: int = Field(default=0, ge=0, le=100_000_000)
@@ -22,7 +23,6 @@ class TraceRead(BaseModel):
     status: str
     input_data: dict
     output_data: dict
-    metadata: dict = Field(default_factory=dict)
     duration_ms: float
     tokens_in: int
     tokens_out: int
