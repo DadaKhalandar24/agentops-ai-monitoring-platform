@@ -7,6 +7,7 @@ from alembic.config import Config
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.otlp import router as otlp_router
 from app.api.routes import router
 from app.core.config import settings
 from app.middleware import RequestGuardMiddleware
@@ -59,3 +60,4 @@ def root():
 
 
 app.include_router(router, prefix="/api/v1")
+app.include_router(otlp_router)
