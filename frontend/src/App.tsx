@@ -18,6 +18,7 @@ type Trace = {
   tokens_in: number;
   tokens_out: number;
   cost_usd: number;
+  input_data?: { trace_id?: string; span_id?: string; parent_span_id?: string | null; span_name?: string };
 };
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1';
@@ -72,6 +73,12 @@ export default function App() {
   }
 
 
+  const traceGroups = traces.reduce<Record<string, Trace[]>>((groups, trace) => {
+    const rootId = trace.input_data?.trace_id || trace.trace_id.split(':')[0];
+    (groups[rootId] ||= []).push(trace);
+    return groups;
+  }, {});
+
   const cards = [
     ['Total runs', metrics.total_traces.toLocaleString(), `${Object.keys(metrics.agents).length} agents observed`],
     ['Success rate', `${(metrics.success_rate * 100).toFixed(1)}%`, `${metrics.failed_traces} failed runs`],
@@ -104,6 +111,29 @@ export default function App() {
         {cards.map(([label, value, note]) => (
           <article key={label}><small>{label}</small><strong>{value}</strong><span>{note}</span></article>
         ))}
+      </section>
+      <section className="panel">
+        <h2>Distributed trace explorer</h2>
+        <p>Parent-child span relationships captured from OTLP exports. Expand a trace to inspect its spans.</p>
+        {Object.entries(traceGroups).map(([rootId, spans]) => {
+          const spanById = new Map(spans.map(span => [span.input_data?.span_id || span.trace_id.split(':')[1], span]));
+          const children = new Map<string, Trace[]>();
+          const roots: Trace[] = [];
+          spans.forEach(span => {
+            const parent = span.input_data?.parent_span_id;
+            if (parent && spanById.has(parent)) children.set(parent, [...(children.get(parent) || []), span]);
+            else roots.push(span);
+          });
+          const renderSpan = (span: Trace, depth = 0): JSX.Element => {
+            const id = span.input_data?.span_id || span.trace_id.split(':')[1];
+            return <div className="span-node" key={span.id} style={{ marginLeft: `${depth * 18}px` }}>
+              <div className="span-line"><strong>{span.input_data?.span_name || span.agent_name}</strong><span>{span.status}</span><small>{span.duration_ms.toFixed(1)} ms · {span.tokens_in + span.tokens_out} tokens</small></div>
+              {(children.get(id) || []).map(child => renderSpan(child, depth + 1))}
+            </div>;
+          };
+          return <details className="trace-group" key={rootId}><summary>{rootId} · {spans.length} span(s) · {spans.some(span => span.status === 'failed') ? 'failure detected' : 'recorded'}</summary>{roots.map(span => renderSpan(span))}</details>;
+        })}
+        {!Object.keys(traceGroups).length && <p className="empty">No distributed spans received yet. Send an OTLP/HTTP JSON trace export.</p>}
       </section>
       <section className="panel">
         <h2>Recent executions</h2>
