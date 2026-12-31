@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 
 type Metrics = {
   total_traces: number;
@@ -124,7 +124,7 @@ export default function App() {
             if (parent && spanById.has(parent)) children.set(parent, [...(children.get(parent) || []), span]);
             else roots.push(span);
           });
-          const renderSpan = (span: Trace, depth = 0): JSX.Element => {
+          const renderSpan = (span: Trace, depth = 0): ReactNode => {
             const id = span.input_data?.span_id || span.trace_id.split(':')[1];
             return <div className="span-node" key={span.id} style={{ marginLeft: `${depth * 18}px` }}>
               <div className="span-line"><strong>{span.input_data?.span_name || span.agent_name}</strong><span>{span.status}</span><small>{span.duration_ms.toFixed(1)} ms · {span.tokens_in + span.tokens_out} tokens</small></div>
