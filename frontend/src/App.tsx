@@ -105,7 +105,7 @@ export default function App() {
             if (!line) continue;
             try {
               const event = JSON.parse(line.slice(6)) as { type?: string; trace_id?: string; status?: string };
-              setLiveMessage(event.type === 'trace.failed'
+              setLiveMessage(event.type === 'trace.failed' || event.type === 'trace.alert'
                 ? 'Failure detected: ' + (event.trace_id || 'agent trace')
                 : 'New telemetry received');
               void refresh(controller.signal);

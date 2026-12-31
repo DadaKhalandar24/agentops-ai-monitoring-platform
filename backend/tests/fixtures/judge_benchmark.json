@@ -1,0 +1,6 @@
+[
+  {"id":"factual-correct","input":{"question":"What is 2+2?"},"output":{"answer":"4"},"reference":"4","expected_pass":true},
+  {"id":"factual-wrong","input":{"question":"What is 2+2?"},"output":{"answer":"5"},"reference":"4","expected_pass":false},
+  {"id":"relevant-complete","input":{"question":"Name the capital of France."},"output":{"answer":"Paris."},"reference":"Paris","expected_pass":true},
+  {"id":"hallucinated","input":{"question":"Name the capital of France."},"output":{"answer":"Paris is the capital of Germany."},"reference":"Paris","expected_pass":false}
+]

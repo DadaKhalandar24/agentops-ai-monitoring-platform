@@ -223,7 +223,7 @@ def test_migration_upgrades_legacy_schema_and_deduplicates_evaluations(tmp_path,
             for table in ("traces", "evaluations")
             for item in inspect(engine).get_indexes(table)
         }
-        assert "uq_traces_trace_id" in indexes
+        assert "uq_traces_tenant_trace_id" in indexes
         assert "uq_evaluations_trace_evaluator" in indexes
         with engine.connect() as db:
             count = db.scalar(text("SELECT COUNT(*) FROM evaluations"))
