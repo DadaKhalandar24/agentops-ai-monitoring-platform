@@ -38,6 +38,8 @@ export default function App() {
   const [key, setKey] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [offset, setOffset] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
 
   async function refresh(signal?: AbortSignal) {
     if (!key.trim()) {
@@ -64,6 +66,8 @@ export default function App() {
       ]);
       setMetrics(nextMetrics);
       setTraces(nextTraces);
+      setOffset(nextTraces.length);
+      setHasMore(nextTraces.length === 30);
     } catch (cause) {
       if (cause instanceof DOMException && cause.name === 'AbortError') return;
       setError(cause instanceof Error ? cause.message : 'Unable to load dashboard.');
@@ -72,6 +76,30 @@ export default function App() {
     }
   }
 
+
+  async function loadMore() {
+    if (!key.trim() || busy || !hasMore) return;
+    setBusy(true);
+    setError('');
+    try {
+      const response = await fetch(API + '/traces?limit=30&offset=' + offset, {
+        headers: { 'X-API-Key': key.trim() },
+      });
+      if (!response.ok) {
+        throw new Error(response.status === 401
+          ? 'API key rejected. Check your backend API_KEY.'
+          : 'Unable to load more traces (HTTP ' + response.status + ').');
+      }
+      const nextPage = await response.json() as Trace[];
+      setTraces(current => [...current, ...nextPage]);
+      setOffset(current => current + nextPage.length);
+      setHasMore(nextPage.length === 30);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to load more traces.');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const traceGroups = traces.reduce<Record<string, Trace[]>>((groups, trace) => {
     const rootId = trace.input_data?.trace_id || trace.trace_id.split(':')[0];
@@ -152,6 +180,7 @@ export default function App() {
           ))}</tbody>
         </table>
         {!traces.length && <p className="empty">No traces yet. Connect with an API key and send your first agent run.</p>}
+        {hasMore && <button onClick={() => void loadMore()} disabled={busy}>Load more traces</button>}
       </section>
       <footer>AGENTOPS · Built for reliable AI · <a href={`${API.replace('/api/v1', '')}/docs`}>API docs</a></footer>
     </main>
