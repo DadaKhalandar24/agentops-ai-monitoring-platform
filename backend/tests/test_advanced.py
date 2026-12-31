@@ -197,3 +197,43 @@ def test_framework_instrumentation_preserves_return_exception_and_parent_context
         assert str(exc) == "expected"
     else:
         raise AssertionError("wrapped exception must propagate")
+
+
+def test_same_external_and_storage_ids_are_isolated_between_tenants(client):
+    master = {"X-API-Key": "test-secret"}
+    tenant = client.post("/api/v1/admin/tenants", json={"name": "tenant-two"}, headers=master).json()
+    credential = client.post(
+        f"/api/v1/admin/tenants/{tenant['tenant_id']}/credentials",
+        json={"label": "operator", "role": "operator"}, headers=master,
+    ).json()
+    tenant_headers = {"X-API-Key": credential["api_key"]}
+    first = client.post("/api/v1/traces", json={
+        "id": "shared-storage-id", "trace_id": "shared-external-id",
+        "agent_name": "default-agent", "output_data": {"answer": "first"}
+    }, headers=master)
+    second = client.post("/api/v1/traces", json={
+        "id": "shared-storage-id", "trace_id": "shared-external-id",
+        "agent_name": "tenant-agent", "output_data": {"answer": "second"}
+    }, headers=tenant_headers)
+    assert first.status_code == second.status_code == 201
+    assert client.get("/api/v1/traces/shared-external-id", headers=master).json()["agent_name"] == "default-agent"
+    assert client.get("/api/v1/traces/shared-external-id", headers=tenant_headers).json()["agent_name"] == "tenant-agent"
+
+
+def test_deterministic_evaluation_preserves_saved_llm_judge_result(client, monkeypatch):
+    from app.services.llm_judge import JudgeResult
+
+    async def fake_judge(*args):
+        return JudgeResult(0.9, True, "Good", {"correctness": 1, "relevance": 0.9, "completeness": 0.8}, "test-model")
+
+    monkeypatch.setattr("app.api.advanced.judge_output", fake_judge)
+    headers = {"X-API-Key": "test-secret"}
+    client.post("/api/v1/traces", json={
+        "trace_id": "judge-retained", "agent_name": "agent", "output_data": {"answer": "yes"}
+    }, headers=headers)
+    assert client.post("/api/v1/traces/judge-retained/judge", json={}, headers=headers).status_code == 200
+    result = client.post("/api/v1/traces/judge-retained/evaluate", headers=headers)
+    assert result.status_code == 200
+    assert {item["evaluator"] for item in result.json()} == {
+        "execution_success", "output_nonempty", "cost_budget", "llm_judge"
+    }

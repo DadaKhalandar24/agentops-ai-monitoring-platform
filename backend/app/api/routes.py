@@ -37,7 +37,8 @@ def create_trace(payload: TraceCreate, background_tasks: BackgroundTasks,
     if db.scalar(select(Trace.id).where(Trace.trace_id == payload.trace_id,
                                         Trace.tenant_id == principal.tenant_id)):
         raise HTTPException(status_code=409, detail="Trace trace_id already exists")
-    storage_id = payload.id or str(uuid.uuid4())
+    storage_id = (str(uuid.uuid5(uuid.NAMESPACE_URL, f"agentops:{principal.tenant_id}:{payload.id}"))
+                  if payload.id else str(uuid.uuid4()))
     data = payload.model_dump(exclude={"id", "metadata"})
     trace = Trace(id=storage_id, tenant_id=principal.tenant_id, **data, metadata_json=payload.metadata)
     try:
@@ -97,7 +98,7 @@ def run_evaluations(trace_id: str, principal: Principal = Depends(require_role("
     trace = _get_trace_by_external_id(db, trace_id, principal.tenant_id)
     results = evaluate_trace(trace)
     try:
-        db.execute(delete(Evaluation).where(Evaluation.trace_id == trace.id))
+        db.execute(delete(Evaluation).where(Evaluation.trace_id == trace.id, Evaluation.evaluator != "llm_judge"))
         for result in results:
             db.add(Evaluation(trace_id=trace.id, evaluator=result.evaluator, score=result.score,
                               passed=result.passed, explanation=result.explanation))
