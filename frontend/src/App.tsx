@@ -124,14 +124,18 @@ export default function App() {
             if (parent && spanById.has(parent)) children.set(parent, [...(children.get(parent) || []), span]);
             else roots.push(span);
           });
+          const rendered = new Set<string>();
           const renderSpan = (span: Trace, depth = 0): ReactNode => {
+            if (rendered.has(span.id)) return null;
+            rendered.add(span.id);
             const id = span.input_data?.span_id || span.trace_id.split(':')[1];
             return <div className="span-node" key={span.id} style={{ marginLeft: `${depth * 18}px` }}>
               <div className="span-line"><strong>{span.input_data?.span_name || span.agent_name}</strong><span>{span.status}</span><small>{span.duration_ms.toFixed(1)} ms · {span.tokens_in + span.tokens_out} tokens</small></div>
               {(children.get(id) || []).map(child => renderSpan(child, depth + 1))}
             </div>;
           };
-          return <details className="trace-group" key={rootId}><summary>{rootId} · {spans.length} span(s) · {spans.some(span => span.status === 'failed') ? 'failure detected' : 'recorded'}</summary>{roots.map(span => renderSpan(span))}</details>;
+          const tree = [...roots, ...spans.filter(span => !roots.includes(span))].map(span => renderSpan(span));
+          return <details className="trace-group" key={rootId}><summary>{rootId} · {spans.length} span(s) · {spans.some(span => span.status === 'failed') ? 'failure detected' : 'recorded'}</summary>{tree}</details>;
         })}
         {!Object.keys(traceGroups).length && <p className="empty">No distributed spans received yet. Send an OTLP/HTTP JSON trace export.</p>}
       </section>
