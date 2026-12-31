@@ -1,63 +1,54 @@
 # API reference
 
-Base URL for normalized endpoints: `http://localhost:8000/api/v1`. All endpoints below require `X-API-Key: <API_KEY>` except the public health check. OTLP ingestion is mounted at the root path `/v1/traces`.
+Base URL: `http://localhost:8000/api/v1`. All endpoints require `X-API-Key` except public health. The OTLP receiver is `POST /v1/traces`.
 
 ## Endpoints
 
-| Method | Path | Auth | Description |
+| Method | Path | Role | Description |
 |---|---|---|---|
-| GET | `/health` | No | Public liveness check |
-| POST | `/traces` | Yes | Create a normalized AgentOps trace |
-| GET | `/traces` | Yes | List traces; supports `limit` (1–200), `offset` (0+), `agent_name` and `status` filters |
-| GET | `/traces/{trace_id}` | Yes | Fetch by the external trace ID supplied during ingestion |
-| POST | `/traces/{trace_id}/evaluate` | Yes | Persist deterministic evaluation results; repeated calls replace the current result set |
-| GET | `/metrics` | Yes | Aggregate run counts, success rate, latency, cost, tokens and per-agent counts |
-| POST | `/v1/traces` | Yes | Accept OTLP/HTTP JSON `ExportTraceServiceRequest` payloads |
+| GET | `/health` | Public | Liveness check |
+| POST | `/traces` | operator+ | Create normalized trace |
+| GET | `/traces` | viewer+ | Tenant-scoped list with pagination and filters |
+| GET | `/traces/{trace_id}` | viewer+ | Tenant-scoped trace detail |
+| POST | `/traces/{trace_id}/evaluate` | operator+ | Deterministic evaluation |
+| POST | `/traces/{trace_id}/judge` | operator+ | Optional LLM-as-a-judge; persists current judge result |
+| GET | `/metrics` | viewer+ | Tenant-scoped aggregates |
+| GET | `/events` | viewer+ | Tenant-scoped Server-Sent Events |
+| POST | `/admin/tenants` | Platform admin | Create tenant |
+| POST | `/admin/tenants/{tenant_id}/credentials` | Tenant admin / platform admin | Issue role credential |
+| DELETE | `/admin/credentials/{credential_id}` | Tenant admin / platform admin | Revoke credential |
+| POST | `/v1/traces` | operator+ | OTLP/HTTP JSON ingest |
 
-## Normalized trace example
+## Authentication and RBAC
 
-```http
-POST /api/v1/traces
-Content-Type: application/json
-X-API-Key: <API_KEY>
-```
+Use `X-API-Key: <key>`. The configured `API_KEY` is the platform bootstrap administrator. It can create tenants and issue tenant credentials. Tenant credentials are generated once, stored as SHA-256 hashes, and returned only at creation.
 
-```json
-{
-  "trace_id": "demo-001",
-  "agent_name": "support-agent",
-  "status": "completed",
-  "input_data": {"question": "How do I reset my password?"},
-  "output_data": {"answer": "Use the account recovery page."},
-  "duration_ms": 125,
-  "tokens_in": 18,
-  "tokens_out": 12,
-  "cost_usd": 0.001
-}
-```
+- `viewer`: read tenant traces and metrics.
+- `operator`: viewer permissions plus telemetry ingestion, deterministic evaluations and LLM judge requests.
+- `admin`: operator permissions plus issuing/revoking credentials within that tenant.
 
-The external `trace_id` must be unique. Duplicate external IDs or storage IDs return HTTP 409. Numeric fields are validated as non-negative and bounded.
+Create a tenant with `POST /api/v1/admin/tenants` using the platform key and body `{"name":"acme"}`. Issue a credential with `POST /api/v1/admin/tenants/{tenant_id}/credentials` and body `{"label":"dashboard","role":"operator"}`. Store the returned `api_key` securely; it is shown once. Revoke with `DELETE /api/v1/admin/credentials/{credential_id}`. Trace reads, metrics, evaluations and OTLP ingestion are tenant-scoped.
 
-## OTLP/HTTP JSON ingestion
+## LLM judge
 
-Send an OTLP JSON `ExportTraceServiceRequest` to `POST /v1/traces` (not under `/api/v1`) with `Content-Type: application/json` and `X-API-Key`.
+Configure `JUDGE_BASE_URL`, `JUDGE_API_KEY` and `JUDGE_MODEL`. Call `POST /api/v1/traces/{trace_id}/judge` with optional `input_data`, `output_data` and `expected_reference`. The response includes score, pass decision, rationale and correctness/relevance/completeness rubric scores. The latest judge result is persisted as the `llm_judge` evaluation for that trace. The provider receives this content; review privacy and provider retention before enabling.
 
-- Standard OTLP protobuf-JSON Base64 `traceId`, `spanId` and `parentSpanId` fields are decoded to lowercase hexadecimal internally. Legacy hexadecimal IDs from the early preview are also accepted.
-- Each span is stored with the external key `<traceId>:<spanId>`, preserving multiple spans in one distributed trace.
-- `service.name` / `gen_ai.agent.name`, token usage, duration, error status, exception message and cost attributes are mapped where available.
-- A successful full export returns an empty JSON object (`{}`), matching `ExportTraceServiceResponse`. Repeated exporter deliveries are idempotently acknowledged.
-- The dashboard groups spans by trace ID and uses parent span IDs to display a tree. It currently requests only the latest 30 records; use list pagination to retrieve further pages through the API.
+Run the reproducible labelled benchmark from `backend/`: `python scripts/benchmark_llm_judge.py --dataset tests/fixtures/judge_benchmark.json`. It prints the configured model, dataset SHA-256, case count, accuracy and mean score. The starter fixture has only four examples and is not statistically representative.
 
-See [OTLP ingestion guide](OTLP_INGESTION.md) for exporter configuration and attribute mapping.
+## Framework wrappers
 
-## Errors and safeguards
+Import `instrument_langgraph(graph)` or `instrument_crewai(crew)` from `app.integrations.instrumentation`. They wrap graph `invoke/ainvoke` and crew `kickoff/kickoff_async`. Set `AGENTOPS_ENDPOINT` to the API base URL and `AGENTOPS_API_KEY` in the agent process. Nested decorated calls retain trace/parent IDs. These wrappers capture execution boundaries, not all internal tool/model events or token/cost attribution.
 
-- 400: malformed content length or unsupported/malformed OTLP payload.
-- 401: missing or invalid API key.
-- 404: unknown trace.
-- 409: duplicate normalized trace ID/storage ID.
-- 413: request body exceeds configured maximum.
-- 422: normalized payload validation failure.
-- 429: rate limit exceeded; response includes `Retry-After`.
+## Live events and failure alerts
 
-Request bodies are capped before JSON parsing, including streamed/chunked bodies. The rate limiter is bounded in memory and per process; for multiple API workers/instances, enforce a shared limit at an API gateway or use a shared Redis limiter. Do not trust client-supplied forwarding headers for identity unless a trusted proxy is configured.
+`GET /api/v1/events` streams SSE events with the normal `X-API-Key` header. `trace.created` and `trace.alert` events are emitted only for the authenticated tenant. Configure `ALERT_WEBHOOK_URL` to send alert events to a webhook. Optional `ALERT_LATENCY_MS` and `ALERT_COST_USD` thresholds create alerts when a trace meets or exceeds the configured values; failed traces always trigger an alert. Delivery is best-effort and does not delay or roll back ingestion.
+
+The event hub is process-local. Use Redis pub/sub for multiple API workers/replicas. Webhook retries/signatures are not yet provided.
+
+## OTLP/HTTP JSON
+
+Send an OTLP JSON `ExportTraceServiceRequest` to `POST /v1/traces`. Base64 IDs are decoded to hex; span IDs and parent IDs are retained. Exporter retries are idempotent within a tenant.
+
+## Errors
+
+400 malformed OTLP; 401 invalid credential; 403 insufficient role; 404 missing/foreign-tenant trace; 409 duplicate tenant-scoped trace ID; 413 oversized request; 422 invalid input; 429 rate limited; 502 judge provider failure; 503 judge disabled. Request size is bounded. Rate limiting is per process; use a shared gateway/Redis limiter for multiple workers.
