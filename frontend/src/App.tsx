@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 type Metrics = {
   total_traces: number;
@@ -40,6 +40,8 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [offset, setOffset] = useState(0);
   const [hasMore, setHasMore] = useState(false);
+  const [connectedKey, setConnectedKey] = useState('');
+  const [liveMessage, setLiveMessage] = useState('Waiting for connection');
 
   async function refresh(signal?: AbortSignal) {
     if (!key.trim()) {
@@ -68,6 +70,7 @@ export default function App() {
       setTraces(nextTraces);
       setOffset(nextTraces.length);
       setHasMore(nextTraces.length === 30);
+      setConnectedKey(key.trim());
     } catch (cause) {
       if (cause instanceof DOMException && cause.name === 'AbortError') return;
       setError(cause instanceof Error ? cause.message : 'Unable to load dashboard.');
@@ -76,6 +79,47 @@ export default function App() {
     }
   }
 
+
+  useEffect(() => {
+    if (!connectedKey) return;
+    const controller = new AbortController();
+    let active = true;
+    async function listen() {
+      try {
+        const response = await fetch(API.replace('/api/v1', '') + '/api/v1/events', {
+          headers: { 'X-API-Key': connectedKey }, signal: controller.signal,
+        });
+        if (!response.ok || !response.body) throw new Error('Live event connection unavailable');
+        setLiveMessage('Live monitoring connected');
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        while (active) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split('\\n\\n');
+          buffer = frames.pop() || '';
+          for (const frame of frames) {
+            const line = frame.split('\\n').find(item => item.startsWith('data: '));
+            if (!line) continue;
+            try {
+              const event = JSON.parse(line.slice(6)) as { type?: string; trace_id?: string; status?: string };
+              setLiveMessage(event.type === 'trace.failed'
+                ? 'Failure detected: ' + (event.trace_id || 'agent trace')
+                : 'New telemetry received');
+              void refresh(controller.signal);
+            } catch { /* Ignore malformed event frames; keep the stream alive. */ }
+          }
+        }
+      } catch (cause) {
+        if (active && !(cause instanceof DOMException && cause.name === 'AbortError'))
+          setLiveMessage('Live monitoring disconnected; use Refresh to update.');
+      }
+    }
+    void listen();
+    return () => { active = false; controller.abort(); };
+  }, [connectedKey]);
 
   async function loadMore() {
     if (!key.trim() || busy || !hasMore) return;
@@ -134,6 +178,7 @@ export default function App() {
           <button onClick={() => void refresh()} disabled={busy || !key.trim()}>Connect</button>
         </div>
       </section>
+      <p className="live-status" aria-live="polite">● {liveMessage}</p>
       {error && <p className="error" role="alert">{error}</p>}
       <section className="metrics">
         {cards.map(([label, value, note]) => (
