@@ -1,74 +1,85 @@
 # AgentOps — Autonomous AI Agent Monitoring & Evaluation
 
-AgentOps is a self-hostable platform for collecting AI-agent execution telemetry, tracking latency/token/cost signals, and evaluating runs with reproducible baseline checks.
+AgentOps is a self-hostable observability platform for AI-agent workloads. It ingests normalized execution records and OpenTelemetry Protocol (OTLP) HTTP/JSON spans, persists telemetry, calculates operational metrics, and runs explainable deterministic evaluations.
 
-> **Status:** active MVP. The API, relational persistence, deterministic evaluation, dashboard, CI and OTLP/HTTP JSON ingestion are implemented. OTLP/gRPC, automatic framework instrumentation, multi-tenant auth and LLM-as-a-judge remain limitations.
+> **Release status:** MVP with working API, persistence, OTLP/HTTP JSON ingestion, React dashboard, distributed span-tree view, deterministic evaluators, Docker Compose and CI. This is not yet a fully hardened multi-tenant SaaS product; see [Known limitations](#known-limitations).
 
 ## Dashboard
 
 ![AgentOps dashboard preview](docs/dashboard-preview.svg)
 
+The dashboard connects to the API with an API key and displays aggregate metrics, recent spans and parent-child relationships for traces represented in the latest returned page.
+
 ## Features
 
-- Authenticated normalized trace ingestion and trace listing/detail endpoints.
-- Native OTLP/HTTP JSON receiver at `POST /v1/traces`; each span is stored independently using its trace and span IDs.
-- Per-agent execution inventory and aggregate success, latency, token and cost metrics.
-- Three deterministic evaluators: execution success, non-empty output and baseline cost budget.
+- API-key-protected normalized trace ingestion, trace listing/detail and evaluation endpoints.
+- OTLP/HTTP JSON receiver at `POST /v1/traces`, with canonical trace/span ID decoding, parent-span retention and idempotent retry handling.
+- Per-agent inventory and aggregate success, latency, token and cost metrics.
+- Distributed trace explorer that groups returned OTLP spans and renders parent-child relationships; orphaned/cyclic components remain visible rather than disappearing.
+- Three deterministic evaluators: execution success, non-empty output and a configurable-in-code $0.10 baseline cost budget.
 - Persistent evaluation results with explanations.
-- Responsive React dashboard with recent execution table and agent inventory.
-- PostgreSQL via Docker Compose; SQLite option for local development and tests.
-- Pinned Python/Node dependencies, Docker, API docs and GitHub Actions CI.
+- React 19 + TypeScript dashboard.
+- PostgreSQL via Docker Compose; SQLite supported for local development and tests.
+- Alembic migrations, pinned direct dependencies, Docker, setup/API/architecture docs and GitHub Actions CI.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  A[AI Agent / OTel SDK] -->|OTLP JSON| B[FastAPI /v1/traces]
-  B --> C[Validation and API-key auth]
-  C --> D[(PostgreSQL)]
-  D --> E[Rule Evaluators]
-  E --> D
-  F[React Dashboard] -->|Metrics / traces| B
+  A[AI agent / OpenTelemetry SDK] -->|OTLP HTTP JSON| B[FastAPI ingestion]
+  B --> C[API key + request guard]
+  C --> D[OTLP mapping + validation]
+  D --> E[(PostgreSQL / SQLite)]
+  E --> F[Deterministic evaluators]
+  F --> E
+  G[React dashboard] -->|metrics / traces| B
 ```
 
 See [Architecture](docs/ARCHITECTURE.md), [API reference](docs/API.md) and [OTLP ingestion guide](docs/OTLP_INGESTION.md).
 
 ## Quick start
 
-1. `cp .env.example .env` (PowerShell: `Copy-Item .env.example .env`).
-2. Replace `API_KEY` in `.env` with a strong random secret.
+1. Copy `.env.example` to `.env` (PowerShell: `Copy-Item .env.example .env`).
+2. Replace `API_KEY` with a unique random value of at least 32 characters.
 3. Run `docker compose up --build`.
 4. Open http://localhost:5173 and enter the API key.
-5. Send a normalized trace or OTLP/HTTP JSON export; see [API docs](docs/API.md).
+5. Send an OTLP/HTTP JSON export to http://localhost:8000/v1/traces or use the normalized API; see [API docs](docs/API.md).
 
-For detailed beginner instructions, local non-Docker setup and troubleshooting, see [docs/SETUP_GUIDE.md](docs/SETUP_GUIDE.md).
+For beginner-friendly OS-specific instructions, prerequisites, configuration explanations, verification and troubleshooting, read [docs/SETUP_GUIDE.md](docs/SETUP_GUIDE.md).
 
-## Evaluation results
+## Evaluation and verification
 
-The deterministic evaluator dataset contains six examples and 18 expected rule decisions; the existing baseline is 18/18. The OTLP parser and API have focused unit/integration tests for span mapping, malformed payloads, auth, retry idempotency and persistence. GitHub Actions is the authoritative runtime validation for this branch. These checks do not measure semantic answer correctness or LLM quality.
+The deterministic evaluator fixture contains six scenarios and 18 expected evaluator decisions; the baseline test currently achieves **18/18 (100%)** on those expected rule decisions. This is a small rule-correctness fixture, not a measure of semantic answer quality, factuality, safety or real-world agent success.
+
+The repository CI workflow runs Python dependency checks/audit, compilation, Ruff, pytest, frontend dependency audit and the TypeScript/Vite production build. See the latest [GitHub Actions run](https://github.com/DadaKhalandar24/agentops-ai-monitoring-platform/actions).
 
 ## Tech stack
 
-- Python 3.12, FastAPI, Pydantic, SQLAlchemy, PostgreSQL
-- React 19, TypeScript 5.8, Vite 6
-- OpenTelemetry Protocol JSON envelope; GenAI attributes are mapped opportunistically because conventions are still evolving
-- Alembic, Pytest, Ruff, Docker Compose, GitHub Actions CI
+- Python 3.12, FastAPI, Pydantic, SQLAlchemy, Alembic, PostgreSQL
+- React 19, TypeScript 5.8, Vite 6, Node.js 22
+- OpenTelemetry Protocol HTTP/JSON
+- Pytest, Ruff, pip-audit, npm audit, Docker Compose, GitHub Actions
 
-## Security and cost
+## Security, privacy and cost
 
-All ingestion and metrics endpoints require an API key. Keep telemetry free of secrets and sensitive personal data; configure SDK content capture conservatively. API-key auth is a single shared credential, not enterprise identity management. Core features do not call paid LLM APIs; infrastructure and database hosting costs depend on deployment size.
+All trace, evaluation, metrics and OTLP ingestion endpoints require `X-API-Key`; `GET /health` is public. Request-body size limits and an in-memory per-process rate limiter are enabled. Production startup rejects weak placeholder API keys and wildcard CORS.
+
+Telemetry can contain prompts, tool arguments, documents and model outputs. Do not send secrets or personal data unless your retention, access and legal controls explicitly permit it. Use TLS, managed secrets, restricted network access and a shared gateway/Redis rate limiter for production deployments. The dashboard keeps the API key in component state rather than localStorage.
+
+No paid LLM API is called by the current evaluators. Runtime costs are the hosting, database, storage, network and telemetry volume chosen by the operator.
 
 ## Known limitations
 
-- OTLP/HTTP JSON only; OTLP/gRPC is not implemented.
-- Each span is represented as a separate AgentOps record; parent IDs are retained, but the UI does not yet render distributed span trees.
-- GenAI semantic conventions are evolving; mappings are optional and not a universal compatibility guarantee.
-- No automatic LangGraph/CrewAI/OpenAI Agents SDK instrumentation or distributed trace context propagation.
-- Evaluators are deterministic baselines and cannot judge factual correctness, helpfulness or policy compliance; no LLM-as-a-judge or dataset experiments.
-- Single shared API key; no user accounts, tenant isolation, RBAC or per-project credentials.
-- Rate limiting is bounded in memory and per process; use a gateway or shared Redis limiter for multi-worker or multi-instance deployments.
-- No retention scheduler, export pipeline, alerting, shared distributed rate limiting or full production deployment hardening yet.
-- Dashboard preview image is a static design preview; live data appears after the API is configured and receives traces.
+- OTLP/HTTP JSON is supported; OTLP/gRPC is not implemented.
+- The dashboard currently requests only the latest 30 trace records. A displayed distributed trace may therefore be partial when it has more spans than the page returns; use the API pagination parameters to retrieve additional records.
+- The trace explorer is a read-only visualization; it does not yet offer trace-wide retrieval, filtering, export or live streaming.
+- GenAI semantic conventions are evolving. Attribute mapping is best-effort and is not a guarantee of compatibility with every SDK/provider.
+- No automatic LangGraph, CrewAI or OpenAI Agents SDK instrumentation and no distributed trace-context propagation library are included.
+- Evaluators are deterministic baselines. They do not assess factual correctness, groundedness, helpfulness, toxicity or policy compliance; no LLM-as-a-judge is included.
+- Authentication uses one shared API key. There are no user accounts, tenant isolation, RBAC or per-project credentials.
+- Rate limiting is in-memory and per process; it is not shared across workers or replicas.
+- No retention scheduler, alert delivery, SSO, audit export or production deployment/backup runbook is included.
+- The dashboard preview is a static illustration; live values appear only after the API receives telemetry.
 
 ## License
 
