@@ -71,7 +71,7 @@ No paid LLM API is called by the current evaluators. Runtime costs are the hosti
 ## Known limitations
 
 - OTLP/HTTP JSON is supported; OTLP/gRPC is not implemented.
-- The dashboard currently requests only the latest 30 trace records. A displayed distributed trace may therefore be partial when it has more spans than the page returns; use the API pagination parameters to retrieve additional records.
+- The dashboard loads trace records in pages of 30 with a Load more control. A displayed distributed trace may still be partial until all pages containing its spans have been loaded.
 - The trace explorer is a read-only visualization; it does not yet offer trace-wide retrieval, filtering, export or live streaming.
 - GenAI semantic conventions are evolving. Attribute mapping is best-effort and is not a guarantee of compatibility with every SDK/provider.
 - No automatic LangGraph, CrewAI or OpenAI Agents SDK instrumentation and no distributed trace-context propagation library are included.
