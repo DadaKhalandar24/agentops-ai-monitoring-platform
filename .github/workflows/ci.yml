@@ -52,3 +52,49 @@ jobs:
         working-directory: frontend
       - run: npm run build
         working-directory: frontend
+
+  docker-smoke:
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Configure ephemeral test secret
+        run: |
+          cp .env.example .env
+          sed -i 's|^API_KEY=.*|API_KEY=ci-agentops-smoke-test-secret-32chars|' .env
+      - name: Build and start the full Compose stack
+        run: docker compose up --build -d
+      - name: Verify API, ingestion, evaluation and dashboard
+        run: |
+          set -euo pipefail
+          trap 'docker compose down -v' EXIT
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://localhost:8000/api/v1/health >/dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 60 ]; then
+              docker compose logs
+              exit 1
+            fi
+            sleep 5
+          done
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://localhost:5173/ >/dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 60 ]; then
+              docker compose logs
+              exit 1
+            fi
+            sleep 5
+          done
+          curl --fail --silent -X POST http://localhost:8000/api/v1/traces \
+            -H 'Content-Type: application/json' \
+            -H 'X-API-Key: ci-agentops-smoke-test-secret-32chars' \
+            -d '{"trace_id":"ci-smoke-001","agent_name":"ci-smoke-agent","status":"completed","output_data":{"answer":"smoke test"},"duration_ms":25,"tokens_in":5,"tokens_out":4,"cost_usd":0.001}'
+          curl --fail --silent -X POST http://localhost:8000/api/v1/traces/ci-smoke-001/evaluate \
+            -H 'X-API-Key: ci-agentops-smoke-test-secret-32chars' \
+            | python -c 'import json,sys; data=json.load(sys.stdin); assert len(data)==3 and all(x["passed"] for x in data), data'
+          curl --fail --silent http://localhost:8000/api/v1/metrics \
+            -H 'X-API-Key: ci-agentops-smoke-test-secret-32chars' \
+            | python -c 'import json,sys; data=json.load(sys.stdin); assert data["total_traces"] == 1, data'

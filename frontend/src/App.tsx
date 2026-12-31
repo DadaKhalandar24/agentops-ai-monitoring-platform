@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 
 type Metrics = {
   total_traces: number;
@@ -18,6 +18,7 @@ type Trace = {
   tokens_in: number;
   tokens_out: number;
   cost_usd: number;
+  input_data?: { trace_id?: string; span_id?: string; parent_span_id?: string | null; span_name?: string };
 };
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1';
@@ -37,6 +38,8 @@ export default function App() {
   const [key, setKey] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [offset, setOffset] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
 
   async function refresh(signal?: AbortSignal) {
     if (!key.trim()) {
@@ -63,6 +66,8 @@ export default function App() {
       ]);
       setMetrics(nextMetrics);
       setTraces(nextTraces);
+      setOffset(nextTraces.length);
+      setHasMore(nextTraces.length === 30);
     } catch (cause) {
       if (cause instanceof DOMException && cause.name === 'AbortError') return;
       setError(cause instanceof Error ? cause.message : 'Unable to load dashboard.');
@@ -71,6 +76,36 @@ export default function App() {
     }
   }
 
+
+  async function loadMore() {
+    if (!key.trim() || busy || !hasMore) return;
+    setBusy(true);
+    setError('');
+    try {
+      const response = await fetch(API + '/traces?limit=30&offset=' + offset, {
+        headers: { 'X-API-Key': key.trim() },
+      });
+      if (!response.ok) {
+        throw new Error(response.status === 401
+          ? 'API key rejected. Check your backend API_KEY.'
+          : 'Unable to load more traces (HTTP ' + response.status + ').');
+      }
+      const nextPage = await response.json() as Trace[];
+      setTraces(current => [...current, ...nextPage]);
+      setOffset(current => current + nextPage.length);
+      setHasMore(nextPage.length === 30);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to load more traces.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const traceGroups = traces.reduce<Record<string, Trace[]>>((groups, trace) => {
+    const rootId = trace.input_data?.trace_id || trace.trace_id.split(':')[0];
+    (groups[rootId] ||= []).push(trace);
+    return groups;
+  }, {});
 
   const cards = [
     ['Total runs', metrics.total_traces.toLocaleString(), `${Object.keys(metrics.agents).length} agents observed`],
@@ -106,6 +141,33 @@ export default function App() {
         ))}
       </section>
       <section className="panel">
+        <h2>Distributed trace explorer</h2>
+        <p>Parent-child span relationships captured from OTLP exports. Expand a trace to inspect its spans.</p>
+        {Object.entries(traceGroups).map(([rootId, spans]) => {
+          const spanById = new Map(spans.map(span => [span.input_data?.span_id || span.trace_id.split(':')[1], span]));
+          const children = new Map<string, Trace[]>();
+          const roots: Trace[] = [];
+          spans.forEach(span => {
+            const parent = span.input_data?.parent_span_id;
+            if (parent && spanById.has(parent)) children.set(parent, [...(children.get(parent) || []), span]);
+            else roots.push(span);
+          });
+          const rendered = new Set<string>();
+          const renderSpan = (span: Trace, depth = 0): ReactNode => {
+            if (rendered.has(span.id)) return null;
+            rendered.add(span.id);
+            const id = span.input_data?.span_id || span.trace_id.split(':')[1];
+            return <div className="span-node" key={span.id} style={{ marginLeft: `${depth * 18}px` }}>
+              <div className="span-line"><strong>{span.input_data?.span_name || span.agent_name}</strong><span>{span.status}</span><small>{span.duration_ms.toFixed(1)} ms · {span.tokens_in + span.tokens_out} tokens</small></div>
+              {(children.get(id) || []).map(child => renderSpan(child, depth + 1))}
+            </div>;
+          };
+          const tree = [...roots, ...spans.filter(span => !roots.includes(span))].map(span => renderSpan(span));
+          return <details className="trace-group" key={rootId}><summary>{rootId} · {spans.length} span(s) · {spans.some(span => span.status === 'failed') ? 'failure detected' : 'recorded'}</summary>{tree}</details>;
+        })}
+        {!Object.keys(traceGroups).length && <p className="empty">No distributed spans received yet. Send an OTLP/HTTP JSON trace export.</p>}
+      </section>
+      <section className="panel">
         <h2>Recent executions</h2>
         <table>
           <thead><tr><th>AGENT</th><th>TRACE ID</th><th>STATUS</th><th>LATENCY</th><th>TOKENS</th><th>COST</th></tr></thead>
@@ -118,6 +180,7 @@ export default function App() {
           ))}</tbody>
         </table>
         {!traces.length && <p className="empty">No traces yet. Connect with an API key and send your first agent run.</p>}
+        {hasMore && <button onClick={() => void loadMore()} disabled={busy}>Load more traces</button>}
       </section>
       <footer>AGENTOPS · Built for reliable AI · <a href={`${API.replace('/api/v1', '')}/docs`}>API docs</a></footer>
     </main>
