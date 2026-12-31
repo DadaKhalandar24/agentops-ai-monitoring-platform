@@ -17,7 +17,11 @@ class Settings(BaseSettings):
     alert_webhook_url: str | None = None
     alert_latency_ms: float | None = Field(default=None, gt=0)
     alert_cost_usd: float | None = Field(default=None, gt=0)
-    model_config = SettingsConfigDict(env_file=Path(__file__).resolve().parents[3] / ".env", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=Path(__file__).resolve().parents[3] / ".env",
+        extra="ignore",
+        env_ignore_empty=True,
+    )
 
     @property
     def allowed_origins(self) -> list[str]:
