@@ -11,6 +11,7 @@ AgentOps is a self-hostable observability platform for AI-agent workloads. It in
 - Dependency-light LangGraph and CrewAI wrappers for `invoke/ainvoke` and `kickoff/kickoff_async`.
 - Tenant-scoped trace storage, hashed API credentials and viewer/operator/admin RBAC.
 - Tenant-scoped SSE telemetry stream and configurable failed-trace webhook notifications.
+- Signed webhook payloads with stable event IDs, bounded retries and delivery timeouts.
 - Docker Compose, Alembic migrations, tests, dependency audit and GitHub Actions CI.
 
 ## Quick start
@@ -45,7 +46,7 @@ Benchmark output includes dataset SHA-256, case count, accuracy and mean score. 
 
 ## Configuration
 
-See `.env.example`. The judge and webhook are optional. Framework wrappers send telemetry only when `AGENTOPS_ENDPOINT` and `AGENTOPS_API_KEY` are set in the agent application.
+See `.env.example`. The judge and webhook are optional. Set `ALERT_WEBHOOK_SECRET` to enable HMAC-SHA256 signatures. Framework wrappers send telemetry only when `AGENTOPS_ENDPOINT` and `AGENTOPS_API_KEY` are set in the agent application.
 
 ## Security and limitations
 
@@ -53,7 +54,7 @@ Tenant credentials are stored as SHA-256 hashes and raw keys are returned only o
 
 LangGraph/CrewAI wrappers instrument top-level calls and nested decorated calls; they do not automatically intercept every internal tool/model event or infer token/cost values. The LLM judge is probabilistic and sends the selected prompt/output/reference to the configured provider. The starter benchmark is too small for production quality claims.
 
-SSE events and webhook delivery are best-effort. The event hub is process-local and requires Redis pub/sub for multiple workers/replicas. Webhook retries/signatures, alert rules and escalation policies are not included. Rate limiting is also per process. Production deployments still need TLS, managed secrets, backups, audit retention, monitoring and operational runbooks.
+SSE events remain process-local and require Redis pub/sub for multiple workers/replicas. Webhook delivery now signs payloads when a secret is configured and retries transient network, HTTP 429 and HTTP 5xx failures up to three attempts. Delivery remains best-effort and is not durable across process crashes; alert queues, escalation policies and distributed rate limiting are not included. Production deployments still need TLS, managed secrets, backups, audit retention, monitoring and operational runbooks.
 
 ## License
 
