@@ -1,9 +1,16 @@
+import hashlib
+import hmac
+import json
+import logging
+import time
 import uuid
+
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy import delete, desc, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+
 from app.core.config import settings
 from app.db.session import get_db
 from app.models.evaluation import Evaluation
@@ -15,15 +22,41 @@ from app.services.security import authenticate, require_role, Principal
 
 router = APIRouter()
 require_api_key = authenticate
+logger = logging.getLogger(__name__)
 
 
-def _deliver_alert(url: str, event: dict) -> None:
-    try:
-        response = httpx.post(url, json=event, timeout=3.0)
-        response.raise_for_status()
-    except httpx.HTTPError:
-        import logging
-        logging.getLogger(__name__).exception("AgentOps alert webhook delivery failed")
+def _deliver_alert(url: str, event: dict, secret: str | None = None) -> None:
+    """Deliver a signed alert with bounded retries; ingestion never depends on delivery."""
+    payload = json.dumps(event, separators=(",", ":"), default=str).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json",
+        "X-AgentOps-Event-ID": str(event.get("event_id", "")),
+    }
+    if secret:
+        timestamp = str(int(time.time()))
+        signed_message = timestamp.encode("ascii") + b"." + payload
+        signature = hmac.new(secret.encode("utf-8"), signed_message, hashlib.sha256).hexdigest()
+        headers["X-AgentOps-Timestamp"] = timestamp
+        headers["X-AgentOps-Signature"] = f"sha256={signature}"
+
+    for attempt in range(3):
+        try:
+            response = httpx.post(url, content=payload, headers=headers, timeout=3.0)
+            response.raise_for_status()
+            return
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            if status != 429 and status < 500:
+                logger.error("AgentOps webhook rejected alert with HTTP %s", status)
+                return
+            failure: Exception = exc
+        except httpx.RequestError as exc:
+            failure = exc
+
+        if attempt < 2:
+            time.sleep(0.25 * (2**attempt))
+        else:
+            logger.error("AgentOps webhook delivery failed after 3 attempts: %s", failure)
 
 
 @router.get("/health")
@@ -59,11 +92,14 @@ def create_trace(payload: TraceCreate, background_tasks: BackgroundTasks,
     if settings.alert_cost_usd is not None and trace.cost_usd >= settings.alert_cost_usd:
         reasons.append("cost_threshold")
     if reasons:
-        alert = {**event, "type": "trace.alert", "reasons": reasons, "error": trace.error,
+        alert = {**event, "type": "trace.alert", "event_id": str(uuid.uuid4()),
+                 "reasons": reasons, "error": trace.error,
                  "duration_ms": trace.duration_ms, "cost_usd": trace.cost_usd}
         event_hub.publish(principal.tenant_id, alert)
         if settings.alert_webhook_url:
-            background_tasks.add_task(_deliver_alert, settings.alert_webhook_url, alert)
+            background_tasks.add_task(
+                _deliver_alert, settings.alert_webhook_url, alert, settings.alert_webhook_secret
+            )
     return trace
 
 
