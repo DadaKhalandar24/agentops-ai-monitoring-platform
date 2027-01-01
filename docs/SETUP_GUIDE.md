@@ -57,6 +57,11 @@ Do not commit `.env` or share its value.
 | `CORS_ORIGINS` | `http://localhost:5173` | Comma-separated browser origins allowed to call the API. Do not use wildcard origins in production. |
 | `MAX_REQUEST_BYTES` | `1000000` | Maximum accepted request-body size in bytes. |
 | `RATE_LIMIT_PER_MINUTE` | `120` | Per-process request limit per client per minute. Not shared across replicas. |
+| `JUDGE_BASE_URL` | Empty (disabled) | Optional OpenAI-compatible judge API base URL. |
+| `JUDGE_API_KEY` | Empty (disabled) | API key for the configured judge provider. |
+| `JUDGE_MODEL` | `gpt-4o-mini` | Model name sent to the judge provider. |
+| `ALERT_WEBHOOK_URL` | Empty (disabled) | Optional HTTPS destination for alert JSON. |
+| `ALERT_WEBHOOK_SECRET` | Empty (unsigned) | Optional HMAC-SHA256 signing secret for webhook verification. |
 | `ALERT_LATENCY_MS` | Empty (disabled) | Optional alert threshold for trace latency in milliseconds. |
 | `ALERT_COST_USD` | Empty (disabled) | Optional alert threshold for trace cost in USD. |
 | `VITE_API_URL` | `http://localhost:8000/api/v1` | Dashboard API base URL. This is a frontend build/dev setting, not a secret. |

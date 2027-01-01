@@ -137,6 +137,7 @@ def test_failed_trace_is_published_to_tenant_event_hub():
 
 
 def test_alert_threshold_schedules_webhook(client, monkeypatch):
+    import json
     from app.core.config import settings
 
     sent = []
@@ -144,9 +145,11 @@ def test_alert_threshold_schedules_webhook(client, monkeypatch):
         def raise_for_status(self):
             return None
     monkeypatch.setattr("app.api.routes.httpx.post",
-                        lambda url, **kwargs: (sent.append((url, kwargs["json"])) or Response()))
-    old = (settings.alert_webhook_url, settings.alert_latency_ms, settings.alert_cost_usd)
+                        lambda url, **kwargs: (sent.append((url, json.loads(kwargs["content"]), kwargs["headers"])) or Response()))
+    old = (settings.alert_webhook_url, settings.alert_webhook_secret,
+           settings.alert_latency_ms, settings.alert_cost_usd)
     settings.alert_webhook_url = "https://alerts.invalid/hook"
+    settings.alert_webhook_secret = "test-webhook-secret"
     settings.alert_latency_ms = 10
     settings.alert_cost_usd = None
     try:
@@ -157,8 +160,10 @@ def test_alert_threshold_schedules_webhook(client, monkeypatch):
         assert len(sent) == 1
         assert sent[0][1]["type"] == "trace.alert"
         assert "latency_threshold" in sent[0][1]["reasons"]
+        assert sent[0][1]["event_id"] == sent[0][2]["X-AgentOps-Event-ID"]
+        assert sent[0][2]["X-AgentOps-Signature"].startswith("sha256=")
     finally:
-        settings.alert_webhook_url, settings.alert_latency_ms, settings.alert_cost_usd = old
+        settings.alert_webhook_url, settings.alert_webhook_secret, settings.alert_latency_ms, settings.alert_cost_usd = old
 
 
 def test_framework_instrumentation_preserves_return_exception_and_parent_context(monkeypatch):
