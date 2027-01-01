@@ -16,9 +16,16 @@ The bootstrap `API_KEY` is a platform administrator credential. Use `POST /api/v
 
 ## Real-time monitoring and alerts
 
-`GET /api/v1/events` streams tenant-scoped Server-Sent Events and requires the standard `X-API-Key` header. Trace creation emits `trace.created`; failures and configured latency/cost threshold breaches emit `trace.alert`. Set `ALERT_WEBHOOK_URL` to deliver alert JSON to an HTTPS webhook. `ALERT_LATENCY_MS` and `ALERT_COST_USD` are optional thresholds. Webhook delivery is best-effort with a short timeout; failed delivery is logged and does not roll back ingestion.
+`GET /api/v1/events` streams tenant-scoped Server-Sent Events and requires the standard `X-API-Key` header. Trace creation emits `trace.created`; failures and configured latency/cost threshold breaches emit `trace.alert`. Set `ALERT_WEBHOOK_URL` to deliver alert JSON. `ALERT_LATENCY_MS` and `ALERT_COST_USD` are optional thresholds. Delivery is best-effort and uses a three-second request timeout with up to three attempts for network errors, HTTP 429 and HTTP 5xx responses. Non-retryable HTTP 4xx responses are logged and not retried.
 
-The in-process event hub is suitable for a single API worker. Multi-worker or multi-instance deployments must replace it with Redis pub/sub or another shared event broker. Webhook signing, retries, durable alert queues and escalation policies are not included.
+Set `ALERT_WEBHOOK_SECRET` to enable HMAC-SHA256 signing. The receiver gets:
+- `X-AgentOps-Event-ID`: stable ID for deduplication across delivery attempts.
+- `X-AgentOps-Timestamp`: Unix timestamp in seconds.
+- `X-AgentOps-Signature`: `sha256={hex_digest}`, calculated over `{timestamp}.{raw_request_body}` using the configured secret.
+
+Receivers should verify the signature with a constant-time comparison, reject stale timestamps (for example, older than five minutes), and deduplicate event IDs. The secret is optional for backwards compatibility; configure it in production.
+
+The in-process event hub is suitable for a single API worker. Multi-worker or multi-instance deployments must replace it with Redis pub/sub or another shared event broker. Webhook delivery is not durable across process crashes and does not include a persistent queue or escalation policy.
 
 ## Operational boundaries
 
