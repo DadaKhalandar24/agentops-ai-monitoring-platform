@@ -1,4 +1,5 @@
 from pathlib import Path
+
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -15,6 +16,7 @@ class Settings(BaseSettings):
     judge_base_url: str | None = None
     judge_model: str = "gpt-4o-mini"
     alert_webhook_url: str | None = None
+    alert_webhook_secret: str | None = None
     alert_latency_ms: float | None = Field(default=None, gt=0)
     alert_cost_usd: float | None = Field(default=None, gt=0)
     model_config = SettingsConfigDict(
